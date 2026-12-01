@@ -1,12 +1,18 @@
-// Diagnóstico: qué disponibilidad por recurso tiene valores reales y desde qué fecha
+// Diagnóstico: ¿publica XM flujos por línea, enlace o área?
 const H = { 'Content-Type': 'application/json', 'User-Agent': 'ColRed/0.1 (https://colred.org)' };
 const post = async (ep, body) => (await fetch(`https://servapibi.xm.com.co/${ep}`, { method: 'POST', headers: H, body: JSON.stringify(body) })).json();
-const { parseHourlyByCode } = await import('./fetch-hoy.mjs');
-for (const m of ['DispoDeclarada', 'DispoReal', 'DispoCome']) for (const d of [0, 1, 2, 3, 4]) {
-  const day = new Date(Date.now() - 5 * 3600e3 - d * 864e5).toISOString().slice(0, 10);
-  const map = parseHourlyByCode(await post('hourly', { MetricId: m, StartDate: day, EndDate: day, Entity: 'Recurso', Filter: [] }), day);
-  const con = [...map.values()].filter(a => a.some(x => x !== null));
-  const tot = Array(24).fill(0); con.forEach(a => a.forEach((x, h) => { if (x !== null) tot[h] += x / 1000; }));
-  console.log(`${m.padEnd(15)} ${day} recursos ${map.size} con valores ${con.length} · total MW h0 ${Math.round(tot[0])} h12 ${Math.round(tot[12])} h19 ${Math.round(tot[19])}`);
-  if (con.length) break;
+const lst = await post('lists', { MetricId: 'ListadoMetricas', Entity: 'Sistema' });
+const items = (lst.Items || []).flatMap(i => i.ListEntities || []).map(e => e.Values || e);
+const ents = {}; items.forEach(v => { ents[v.Entity] = (ents[v.Entity] || 0) + 1; });
+console.log('Entidades:', JSON.stringify(ents));
+const pick = items.filter(v => /flujo|intercamb|enlace|linea|línea|transf|area|área|subarea|limit|import|export|congest|restric/i.test(v.MetricId + ' ' + v.MetricName + ' ' + v.Entity));
+for (const v of pick) console.log(`${v.MetricId.padEnd(26)} ${String(v.Entity).padEnd(10)} ${String(v.Type).padEnd(16)} ${v.MetricName} [${v.MetricUnits}]`);
+// muestra entidades de las métricas por Area/Subarea/Enlace
+const day = new Date(Date.now() - 5 * 3600e3 - 3 * 864e5).toISOString().slice(0, 10);
+for (const v of pick.filter(v => /Area|Subarea|Enlace/i.test(v.Entity)).slice(0, 12)) {
+  const ep = v.Type === 'HourlyEntities' ? 'hourly' : 'daily';
+  try { const j = await post(ep, { MetricId: v.MetricId, StartDate: day, EndDate: day, Entity: v.Entity, Filter: [] });
+    const codes = (j.Items || []).flatMap(i => (i.HourlyEntities || i.DailyEntities || []).map(e => e.Values?.code ?? e.Code ?? e.Values?.Name ?? e.Id));
+    console.log(`  ${v.MetricId}/${v.Entity} ${day}: ${codes.length} → ${[...new Set(codes)].slice(0, 15).join(', ')}`);
+  } catch (e) { console.log('  ERROR', v.MetricId, e.message); }
 }
